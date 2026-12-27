@@ -4,6 +4,7 @@ import random
 import re
 from datetime import datetime
 from importlib import util
+from typing import Optional
 
 import discord
 import requests
@@ -254,7 +255,7 @@ class BrokkolyBot(commands.Bot):
         response = "Available Commands:\n" \
                    "!help - You obviously know this\n" \
                    "!add - Add a new command. Syntax: !add !<command> <message>\n" \
-                   "!extractemoji - Get the URL for the emojis in the rest of the message\n" \
+                   "!extractemoji - Get emoji URLs from a reply, a message link, or emojis after the command\n" \
                    "See my code: <https://github.com/Brokkoly/BrokkolyBot>\n" \
                    "             <https://github.com/Brokkoly/BrokkolyBotFrontend>\n" \
                    "Support me: https://ko-fi.com/brokkoly\n" \
@@ -269,8 +270,14 @@ class BrokkolyBot(commands.Bot):
         return
 
     async def handle_extract_emoji(self, message):
-        message_from_url = await self.get_message_from_url(message)
-        custom_emojis = self.get_emoji_ids(message_from_url if message_from_url else message)
+        if message.reference and len(message.content.split(maxsplit=1)) == 1:
+            source = await self._get_replied_message(message)
+            if source is None:
+                await message.channel.send("Sorry, I couldn't read the message you replied to.")
+                return
+        else:
+            source = await self.get_message_from_url(message) or message
+        custom_emojis = self.get_emoji_ids(source)
         user_dm_channel = message.author.dm_channel
         user_dm_channel = user_dm_channel if user_dm_channel else await message.author.create_dm()
         await self.send_emoji_urls(custom_emojis, user_dm_channel)
@@ -422,6 +429,20 @@ class BrokkolyBot(commands.Bot):
             return other_message.content
         else:
             return ""
+
+    @staticmethod
+    async def _get_replied_message(message: discord.Message) -> Optional[discord.Message]:
+        reference = message.reference
+        if reference.channel_id != message.channel.id or reference.message_id is None:
+            return None
+        if isinstance(reference.resolved, discord.DeletedReferencedMessage):
+            return None
+        if reference.resolved is not None:
+            return reference.resolved
+        try:
+            return await message.channel.fetch_message(reference.message_id)
+        except discord.HTTPException:
+            return None
 
     async def get_message_from_url(self, message):
         url = re.findall(r'https://(?:canary\.)?discord\.com/channels/[0-9]+/[0-9]+/[0-9]+', message.content)
